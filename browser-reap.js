@@ -22,7 +22,7 @@ const dryRun = args.includes('--dry-run');
 const force = args.includes('--force');
 
 if (!force) {
-  const { portFile } = detectBrowser();
+  const { portFile } = await detectBrowser();
   if (portFile !== PROFILE_PORT_FILE) {
     console.error(`refusing: connected browser is not the browser-start.js profile (${portFile}). Use --force.`);
     process.exit(2);

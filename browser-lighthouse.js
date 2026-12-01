@@ -17,7 +17,7 @@ if (!url) {
   process.exit(1);
 }
 
-const { port } = detectBrowser();
+const { port } = await detectBrowser();
 const cats = category === 'all'
   ? '--only-categories=performance,accessibility,best-practices,seo'
   : `--only-categories=${category}`;

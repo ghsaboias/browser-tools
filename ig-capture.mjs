@@ -8,9 +8,15 @@ import { paceFrom } from './lib/human.js';
 import fs from 'node:fs';
 const args = process.argv.slice(2);
 const tab = args.find(a => a.startsWith('-t='))?.slice(3);
-const [handle, since, out] = args.filter(a => !a.startsWith('-t='));
+const [arroba, since, out] = args.filter(a => !a.startsWith('-t='));
+// O Instagram devolve o username em minúsculas; o @ recebido pode vir com maiúsculas.
+const handle = arroba.toLowerCase();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const HOOK = `(() => { if (window.__igCap) return; window.__igCap = []; const keep = t => { if (t && t.includes('taken_at')) window.__igCap.push(t) };
+// Cada página da grade é uma resposta xdt_api__v1__feed__user_timeline_graphql_connection, e a última traz
+// page_info.has_next_page = false: é o fim do perfil, sem esperar rolagens em vão.
+const HOOK = `(() => { if (window.__igCap) return; window.__igCap = []; window.__igPag = [];
+ const pag = t => { if (!t.includes('user_timeline_graphql_connection')) return; const walk = o => { if (!o || typeof o !== 'object') return; const c = o.xdt_api__v1__feed__user_timeline_graphql_connection; if (c?.page_info) window.__igPag.push({ next: c.page_info.has_next_page, users: [...new Set((c.edges || []).map(e => e.node?.user?.username).filter(Boolean))] }); for (const k in o) walk(o[k]) }; for (const line of t.split('\\n')) { try { walk(JSON.parse(line)) } catch (e) {} } };
+ const keep = t => { if (!t) return; if (t.includes('taken_at')) window.__igCap.push(t); pag(t) };
  const of = window.fetch; window.fetch = async (...a) => { const r = await of(...a); try { r.clone().text().then(keep) } catch(e){}; return r };
  const os = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function(...a){ this.addEventListener('load', () => { try { keep(this.responseText) } catch(e){} }); return os.apply(this, a) };
  document.addEventListener('DOMContentLoaded', () => { for (const s of document.querySelectorAll('script[type="application/json"]')) keep(s.textContent) }); })()`;
@@ -33,6 +39,8 @@ for (let i = 0; i < 200; i++) {
   process.stdout.write(`\r${handle}: ${own.length} posts, mais antigo ${oldest.slice(0, 10)}   `);
   // Até 3 posts fixados no topo podem ser antigos: só para quando 4 já passaram de --since.
   if (own.filter(p => p.taken_at < since).length >= 4) break;
+  const pags = JSON.parse(await run(tab, 'eval', ['JSON.stringify(window.__igPag || [])']));
+  if (pags.some(g => g.next === false && (g.users.length === 0 || g.users.includes(handle)))) { console.log('\nfim da grade: o Instagram diz que não há mais posts'); break; }
   stale = items.length === last ? stale + 1 : 0; last = items.length;
   if (stale >= 12) { console.log('\nparou de carregar: a janela está visível?'); break; }
   const t0 = Date.now();
