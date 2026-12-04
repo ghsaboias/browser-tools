@@ -34,13 +34,34 @@ const inicio = since && new Date(Date.parse(since) - DIA).toISOString(), fim = u
 
 async function abrir(url) {
   await run(tab, 'nav', [url]);
-  // O imginn passa pelo desafio do Cloudflare ("Just a moment...") na primeira visita da aba.
-  for (let i = 0; i < 20; i++) {
+  // O imginn mostra o desafio do Cloudflare ("Just a moment...") na primeira visita e quando recebe pedidos demais. Ele se
+  // resolve sozinho num navegador de verdade, às vezes em minutos: espera até 3 min, recarregando a página a cada minuto.
+  for (let i = 0; i < 120; i++) {
     const t = await run(tab, 'eval', ['document.title']);
     if (!/just a moment|um momento/i.test(t)) return;
+    if (i && i % 40 === 0) await run(tab, 'nav', [url]);
     await sleep(1500);
   }
-  throw new Error(`${url}: o desafio do Cloudflare não passou em 30 s`);
+  throw new Error(`${url}: o desafio do Cloudflare não passou em 3 min`);
+}
+
+// Um perfil listado por vez no imginn, entre todos os processos da máquina: com quatro deputados ao mesmo tempo o imginn
+// respondia 429 e mostrava o desafio do Cloudflare (rodada de 04/12/2026 (f)). A trava é um diretório com o pid de quem a
+// tem; a de um processo morto é retomada. A leitura dos posts no instagram.com não passa por ela.
+const TRAVA = `${process.env.HOME}/.cache/ig-anon-imginn.lock`;
+async function comTrava(f) {
+  fs.mkdirSync(`${process.env.HOME}/.cache`, { recursive: true });
+  for (;;) {
+    try { fs.mkdirSync(TRAVA); break; } catch {}
+    let dono = 0; try { dono = +fs.readFileSync(`${TRAVA}/pid`, 'utf8'); } catch {}
+    let vivo = false; try { if (dono) { process.kill(dono, 0); vivo = true; } } catch {}
+    if (dono && !vivo) { fs.rmSync(TRAVA, { recursive: true, force: true }); continue; }
+    await sleep(2000);
+  }
+  fs.writeFileSync(`${TRAVA}/pid`, String(process.pid));
+  const soltar = () => fs.rmSync(TRAVA, { recursive: true, force: true });
+  process.once('exit', soltar);
+  try { return await f(); } finally { soltar(); process.removeListener('exit', soltar); }
 }
 
 // Uma aba do imginn (posts ou reels): a primeira página vem no HTML, as seguintes de /api/<tipo>/ com o cursor do botão
@@ -66,7 +87,7 @@ async function listar(url, api) {
     paginas++;
     process.stdout.write(`\r${handle} ${api}: ${codes.length} códigos, mais antigo ${codes.map(quando).sort()[0]?.slice(0, 10)}   `);
     more = j.hasNext && j.cursor ? { ...more, cursor: j.cursor } : null;
-    await paceFrom(1200, t0);
+    await paceFrom(2000, t0);
   }
   console.log(`\n${handle} ${api}: ${codes.length} códigos em ${paginas} páginas${more ? '' : ', fim do perfil'}`);
   return codes;
@@ -99,8 +120,7 @@ async function post(c) {
 let pedir, naGrade;
 if (codigos) { pedir = codigos; naGrade = new Set(codigos); }
 else {
-  const grade = await listar(`https://imginn.com/${handle}/`, 'posts');
-  const reels = await listar(`https://imginn.com/reels/${handle}/`, 'reels');
+  const [grade, reels] = await comTrava(async () => [await listar(`https://imginn.com/${handle}/`, 'posts'), await listar(`https://imginn.com/reels/${handle}/`, 'reels')]);
   naGrade = new Set(grade);
   const todos = [...new Set([...grade, ...reels])].filter(post_publico);
   const janela = todos.filter(c => quando(c) >= inicio && quando(c) <= fim);
