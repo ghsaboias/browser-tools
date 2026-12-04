@@ -3,15 +3,17 @@
 import { openTab, run, shortId } from './lib/client.js';
 import { parseArgs } from './lib/cli.js';
 
-const USAGE = 'Usage: browser-open.js [url] [--name=<name>] [--tile=<k>/<n>] [--no-wait] [--id]\n' +
+const USAGE = 'Usage: browser-open.js [url] [--name=<name>] [--tile=<k>/<n>] [--no-wait] [--id] [--logged-out]\n' +
   '  --name     open the tab once: the same --name again returns it without navigating, and -t=<name> targets it\n' +
   '  --tile     place the window in tile k of n (browser-window.js; k/n@left for the left half; macOS), in the\n' +
   '             background: it never covers the user\'s windows or takes keyboard focus\n' +
   '  --no-wait  return as soon as the tab exists, without waiting for the load\n' +
   '  --id       print only the tab id (for T=$(browser-open.js --id ...))\n' +
+  '  --logged-out  open the tab in a browser context without the profile\'s cookies: every site sees a visitor\n' +
+  '             who never logged in. All logged-out tabs share that one context\n' +
   'Every tab gets its own window (--window is accepted and changes nothing): a tab behind another in the same\n' +
   'window is hidden and input sent to it hangs.';
-const FLAGS = ['name', 'tile', 'no-wait', 'id', 'window'];
+const FLAGS = ['name', 'tile', 'no-wait', 'id', 'window', 'logged-out'];
 
 // --tile also comes as two words (--tile 0/3), as browser-window.js takes it.
 const argv = process.argv.slice(2);
@@ -33,7 +35,7 @@ try {
   if (typeof flags.tile === 'string') bounds = (await import('./lib/window.js')).tileBounds(flags.tile);
   // Open about:blank first so we can navigate with a load-wait (matching browser-nav);
   // with --no-wait, hand the URL straight to Target.createTarget.
-  const { targetId, existed } = await openTab(flags['no-wait'] && url ? url : undefined, { name, bounds });
+  const { targetId, existed } = await openTab(flags['no-wait'] && url ? url : undefined, { name, bounds, loggedOut: !!flags['logged-out'] });
   if (url && !flags['no-wait'] && !existed) await run(targetId, 'nav', [url]);
   if (flags.id) {
     console.log(shortId({ targetId }));
