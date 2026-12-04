@@ -25,8 +25,10 @@ const feed = JSON.parse(fs.readFileSync(feedPath, 'utf8'));
 const own = feed.filter(p => p.user === handle && !p.so_reels);
 const antes = own.filter(p => p.taken_at.slice(0, 10) < since).map(p => pk(p.code)).sort((a, b) => (a < b ? 1 : -1));
 const depois = own.filter(p => p.taken_at.slice(0, 10) > until).map(p => pk(p.code)).sort((a, b) => (a < b ? -1 : 1));
-// Fixados antigos ficam fora da conta: o limite de baixo é o post mais novo antes da janela.
-const lo = antes[0] ?? 0n, hi = depois[0] ?? null;
+// Fixados antigos ficam fora da conta: o limite de baixo é o post mais novo antes da janela. Sem post da grade antes de
+// <since> (a grade que o Instagram para de carregar antes da janela), o limite sai da própria data: o código do post é o
+// id, e id >> 23 são os ms desde 1314220021721 (o envio, até 22 min antes do taken_at; daí um dia de folga). Sem isso, Osmar Terra (04/12/2026) pediu os dados dos 1.443 reels da vida.
+const lo = antes[0] ?? BigInt(Date.parse(since + 'T03:00:00Z') - 86400000 - 1314220021721) << 23n, hi = depois[0] ?? null;
 const tem = new Set(feed.map(p => p.code));
 
 // Cada página da aba Reels é um fetch__XDTUserDict.clips_connection, e a última traz page_info.has_next_page = false.
