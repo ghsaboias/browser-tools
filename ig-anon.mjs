@@ -27,6 +27,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const quando = c => { let n = 0n; for (const ch of c.slice(0, 11)) n = n * 64n + BigInt(A.indexOf(ch)); return new Date(Number(n >> 23n) + 1314220021721).toISOString(); };
 const DIA = 86400000;
+const cortes = [];
 // O imginn lista também códigos longos (39 caracteres), de compartilhamento privado, que não abrem para um visitante nem
 // são posts da grade; o código de um post tem de 10 a 12 caracteres.
 const post_publico = c => /^[A-Za-z0-9_-]{10,12}$/.test(c);
@@ -76,11 +77,21 @@ async function listar(url, api) {
   while (more?.cursor && antigos() < 4) {
     const t0 = Date.now();
     const q = Object.entries(more).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
-    let j = null;
+    let j = null, status = 0;
     for (let tentativa = 0; tentativa < 4 && !j; tentativa++) {
       const r = JSON.parse(await run(tab, 'eval', [`fetch('/api/${api}/?${q}&hl=en').then(async r => JSON.stringify({ s: r.status, t: await r.text() }))`]));
+      status = r.s;
       try { j = r.s === 200 ? JSON.parse(r.t) : null; } catch { j = null; }
       if (!j) { process.stdout.write(`\n${handle}: /api/${api}/ respondeu ${r.s}, de novo em ${5 * (tentativa + 1)} s`); await sleep(5000 * (tentativa + 1)); }
+    }
+    // A aba Reels do imginn pode acabar num 404 permanente antes do fim do perfil: em lu.carminatti (04/12/2026) a 8ª página,
+    // dos reels de 30/09 para trás, deu 404 em todas as tentativas, também 45 s depois. A grade continua inteira; o que se
+    // perde são os reels fora da grade anteriores ao corte, e o aviso diz até onde a aba Reels foi lida.
+    if (!j && api === 'reels' && status === 404) {
+      const corte = codes.map(quando).sort()[0]?.slice(0, 10) || '-';
+      console.log(`\naviso: ${handle}: a aba Reels do imginn parou em ${corte} (404); reels fora da grade anteriores a ${corte} não foram listados`);
+      cortes.push(corte);
+      break;
     }
     if (!j) throw new Error(`/api/${api}/ não respondeu em quatro tentativas`);
     codes.push(...(j.items || []).map(i => i.code).filter(Boolean));
@@ -141,5 +152,6 @@ for (const [k, c] of pedir.entries()) {
 fs.writeFileSync(out, JSON.stringify(itens, null, 1));
 const own = itens.filter(p => codigos || p.user === handle);
 console.log(`\n${handle}: ${itens.length} itens gravados em ${out}; mais antigo ${own.map(p => p.taken_at).sort()[0]?.slice(0, 10) || '-'}` +
-  (indisponiveis.length ? `; indisponíveis: ${indisponiveis.join(' ')}` : '') + (faltaram.length ? `; SEM DADOS: ${faltaram.join(' ')}` : ''));
+  (indisponiveis.length ? `; indisponíveis: ${indisponiveis.join(' ')}` : '') + (faltaram.length ? `; SEM DADOS: ${faltaram.join(' ')}` : '') +
+  (cortes.length ? `; aviso: aba Reels lida só até ${cortes.join(' ')}` : ''));
 process.exit(faltaram.length ? 2 : 0);
