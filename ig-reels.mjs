@@ -6,9 +6,11 @@
 // A aba Reels não traz data: o código do post é o id em base 64 e cresce com o tempo, então a janela sai dos
 // códigos do feed.json (o post mais novo antes de <since> e o mais velho depois de <until>). Rola a aba até
 // passar do início da janela, pede /api/v1/media/<id>/info/ de cada reel da janela que falta no feed.json (um
-// pedido a cada 1,5 a 2,5 s) e grava os itens no mesmo formato, com `so_reels: true`. Guarda o feed da grade
+// pedido a cada 1,5 a 2,5 s) e grava os itens no mesmo formato, com `so_reels: true`.
+// (Desde 04/12/2026 os dados de cada reel vêm da página do post aberta como visitante; veja abaixo.) Guarda o feed da grade
 // em <feed>.grade.json na primeira vez.
-import { run } from './lib/client.js';
+import { run, openTab, shortId } from './lib/client.js';
+import { execFileSync } from 'node:child_process';
 import { scrollFeed } from './lib/scroll.js';
 import { paceFrom } from './lib/human.js';
 import fs from 'node:fs';
@@ -53,7 +55,7 @@ for (let i = 0; i < 400; i++) {
   if (stale >= 1 && JSON.parse(await run(tab, 'eval', ['JSON.stringify(window.__reelsFim === true)']))) { console.log('\nfim da aba Reels: o Instagram diz que não há mais reels'); break; }
   if (stale >= 10) { console.log('\nparou de carregar a aba Reels: a janela está visível?'); break; }
   const t0 = Date.now();
-  try { await scrollFeed(tab, 1600); }
+  try { await scrollFeed(tab, 1600, { releitura: 0.1 }); }
   catch (e) { console.log(`\n${e.message}: a aba não voltou para a frente; nada foi gravado.`); process.exit(1); }
   await paceFrom(2250, t0);
 }
@@ -65,13 +67,29 @@ const INFO = id => `(async () => { const csrf = (document.cookie.match(/csrftoke
  const o = (await r.json()).items?.[0]; if (!o) return JSON.stringify({ erro: 'sem item' });
  const best = v => { const c = (v?.image_versions2?.candidates || []).slice().sort((a, b) => b.width - a.width)[0]; return c?.url || null };
  return JSON.stringify({ code: o.code, taken_at: new Date(o.taken_at * 1000).toISOString(), user: o.user?.username, coauthors: (o.coauthor_producers || []).map(u => u.username), media_type: o.media_type, product_type: o.product_type, caption: o.caption?.text || '', slides: (o.carousel_media || [o]).map(s => ({ media_type: s.media_type, image: best(s), video: (s.video_versions || [])[0]?.url || null, duration: s.video_duration || null })), so_reels: true }) })()`;
+// Os dados de cada reel que falta vêm da página do post aberta como visitante, numa aba deslogada (ig-anon.mjs --codigos):
+// a conta só rola a aba Reels, como quem olha, e não faz um pedido à API por reel. Até 04/12/2026 cada reel era um
+// /api/v1/media/<id>/info/ pela conta (138 de Ricardo Campos, 1.443 de Osmar Terra), e a conta foi suspensa naquele dia.
+// O reel que a página deslogada não mostra (restrito por idade, por exemplo) vai pelo /info/ da conta, como antes.
 const novos = [], erros = [];
-for (const [i, c] of faltam.entries()) {
+let lidos = [];
+if (faltam.length) {
+  const { targetId } = await openTab(undefined, { name: 'ig-anon', loggedOut: true });
+  const saida = `${feedPath}.reels-deslogado.json`;
+  try {
+    execFileSync('node', [new URL('./ig-anon.mjs', import.meta.url).pathname, `-t=${shortId({ targetId })}`, `--codigos=${faltam.join(',')}`, saida], { stdio: ['ignore', 'ignore', 'inherit'] });
+  } catch (e) { /* sai com 2 quando algum post ficou sem dados: os que vieram estão no arquivo */ }
+  try { lidos = JSON.parse(fs.readFileSync(saida, 'utf8')); fs.rmSync(saida); } catch { lidos = []; }
+  console.log(`${handle}: ${lidos.length} de ${faltam.length} reels lidos como visitante`);
+}
+for (const p of lidos) novos.push({ ...p, so_reels: true });
+const pela_conta = faltam.filter(c => !lidos.some(p => p.code === c));
+for (const [i, c] of pela_conta.entries()) {
   let it;
   try { it = JSON.parse(await run(tab, 'eval', [INFO(pk(c).toString())])); } catch (e) { it = { erro: e.message }; }
   if (it.erro) { erros.push(`${c}: ${it.erro}`); if (it.erro === 429 || it.erro === 401) { console.log(`\nInstagram respondeu ${it.erro}: parando`); break; } }
   else novos.push(it);
-  process.stdout.write(`\r${handle}: ${i + 1}/${faltam.length} reels pedidos, ${erros.length} erros   `);
+  process.stdout.write(`\r${handle}: ${i + 1}/${pela_conta.length} reels pedidos pela conta, ${erros.length} erros   `);
   await paceFrom(2000);
 }
 const naJanela = novos.filter(p => p.taken_at.slice(0, 10) >= since && p.taken_at.slice(0, 10) <= until);

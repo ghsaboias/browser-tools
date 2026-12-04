@@ -44,7 +44,7 @@ for (let i = 0; i < 200; i++) {
   stale = items.length === last ? stale + 1 : 0; last = items.length;
   if (stale >= 12) { console.log('\nparou de carregar: a janela está visível?'); break; }
   const t0 = Date.now();
-  try { await scrollFeed(tab, 1800); }
+  try { await scrollFeed(tab, 1800, { releitura: 0.1 }); }
   catch (e) { console.log(`\n${e.message}: a aba não voltou para a frente; nada foi gravado.`); process.exit(1); }
   await paceFrom(2800, t0);
 }
