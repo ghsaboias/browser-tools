@@ -73,17 +73,25 @@ const INFO = id => `(async () => { const csrf = (document.cookie.match(/csrftoke
 // O reel que a página deslogada não mostra (restrito por idade, por exemplo) vai pelo /info/ da conta, como antes.
 const novos = [], erros = [];
 let lidos = [];
+// A conta só pede o reel que a página deslogada não mostrou, e só quando a leitura como visitante terminou (código 0 ou 2) e
+// deixou poucos de fora. Em 05/12/2026 a aba deslogada sumiu no primeiro reel de Mário Motta, o ig-anon.mjs caiu com
+// "No target matches", e os 111 reels iam todos pela conta, o padrão que a suspendeu em 04/12; parado em 25.
+let visitante = true;
 if (faltam.length) {
   const { targetId } = await openTab(undefined, { name: 'ig-anon', loggedOut: true });
   const saida = `${feedPath}.reels-deslogado.json`;
   try {
     execFileSync('node', [new URL('./ig-anon.mjs', import.meta.url).pathname, `-t=${shortId({ targetId })}`, `--codigos=${faltam.join(',')}`, saida], { stdio: ['ignore', 'ignore', 'inherit'] });
-  } catch (e) { /* sai com 2 quando algum post ficou sem dados: os que vieram estão no arquivo */ }
+  } catch (e) { visitante = e.status === 2; /* 2: algum post ficou sem dados, os que vieram estão no arquivo */ }
   try { lidos = JSON.parse(fs.readFileSync(saida, 'utf8')); fs.rmSync(saida); } catch { lidos = []; }
   console.log(`${handle}: ${lidos.length} de ${faltam.length} reels lidos como visitante`);
 }
 for (const p of lidos) novos.push({ ...p, so_reels: true });
-const pela_conta = faltam.filter(c => !lidos.some(p => p.code === c));
+const sem_visitante = faltam.filter(c => !lidos.some(p => p.code === c));
+const PELA_CONTA_MAX = Math.max(5, Math.ceil(faltam.length / 10));
+const pela_conta = visitante && sem_visitante.length <= PELA_CONTA_MAX ? sem_visitante : [];
+if (sem_visitante.length && !pela_conta.length)
+  console.log(`\n${handle}: ${sem_visitante.length} reels sem leitura como visitante (${visitante ? `mais que ${PELA_CONTA_MAX}` : 'o ig-anon.mjs caiu'}); nenhum vai pela conta. Rode o ig-reels.mjs de novo.`);
 for (const [i, c] of pela_conta.entries()) {
   let it;
   try { it = JSON.parse(await run(tab, 'eval', [INFO(pk(c).toString())])); } catch (e) { it = { erro: e.message }; }
@@ -96,4 +104,4 @@ const naJanela = novos.filter(p => p.taken_at.slice(0, 10) >= since && p.taken_a
 if (!fs.existsSync(feedPath + '.grade.json')) fs.copyFileSync(feedPath, feedPath + '.grade.json');
 fs.writeFileSync(feedPath, JSON.stringify([...feed, ...novos], null, 1));
 console.log(`\n${handle}: ${novos.length} reels acrescentados a ${feedPath} (${naJanela.length} de ${since} a ${until}), ${erros.length} erros${erros.length ? ': ' + erros.slice(0, 5).join('; ') : ''}`);
-process.exit(0);
+process.exit(sem_visitante.length && !pela_conta.length ? 3 : 0);
