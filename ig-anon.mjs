@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 // Captura os posts de um perfil do Instagram sem conta: numa aba deslogada (browser-open.js --logged-out), lista os
-// códigos dos posts e dos reels pelo imginn.com, um espelho do Instagram que pagina o perfil inteiro sem login, e abre
-// cada post da janela no próprio instagram.com, que mostra a um visitante a página do post com tudo num
-// <script type="application/json">: data, legenda, coautores, cada slide do carrossel e o endereço do vídeo.
+// códigos dos posts e dos reels pelo imginn.com, um espelho do Instagram que pagina o perfil inteiro sem login, e lê cada
+// post da janela por HTTP, como visitante, no lwcloud e no Pi (ig-read-posts.py): a página do post no instagram.com traz
+// tudo num <script type="application/json">: data, legenda, coautores, cada slide do carrossel e o endereço do vídeo.
 // O Instagram deslogado mostra só os 12 posts mais recentes do perfil e recusa a página seguinte da grade
-// ("Unauthorized logged out query"); a página de cada post ele mostra. Um fetch da mesma página devolve só a casca, sem
-// os dados: é preciso navegar.
+// ("Unauthorized logged out query"); a página de cada post ele mostra. Um fetch dela de dentro da aba devolve só a casca;
+// pedida de fora, com a impressão digital do Chrome, vem inteira.
 // Uso: ig-anon.mjs -t=<aba deslogada> <handle> <since YYYY-MM-DD> <until YYYY-MM-DD> <out.json>
-//      ig-anon.mjs -t=<aba deslogada> --codigos=<code>,<code>... <out.json>   (só esses posts, sem listar o perfil: a URL de
-//      vídeo que venceu, no ig_refazer.py)
+//      ig-anon.mjs -t=<aba> --codigos=<code>,<code>... [--pausa=<ms>] <out.json>   (só esses posts, abertos na aba dada:
+//      o ig-reels.mjs passa a aba logada para o reel que o visitante não vê)
 // Grava o mesmo formato do ig-capture.mjs (code, taken_at, user, coauthors, media_type, product_type, caption, slides),
 // com `so_reels: true` no reel que o imginn lista só na aba Reels, como o ig-reels.mjs. Entram os posts da janela e os
 // dois mais novos antes dela, que provam que a listagem passou do início da janela.
 import { run } from './lib/client.js';
 import { paceFrom } from './lib/human.js';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const args = process.argv.slice(2);
 const tab = args.find(a => a.startsWith('-t='))?.slice(3);
 const codigos = args.find(a => a.startsWith('--codigos='))?.slice(10).split(',').filter(Boolean);
@@ -148,7 +149,23 @@ else {
   const antes = todos.filter(c => quando(c) < inicio).sort((a, b) => quando(b).localeCompare(quando(a))).slice(0, 2);
   pedir = [...janela, ...antes];
   console.log(`${handle}: ${janela.length} códigos na janela (${janela.filter(c => !naGrade.has(c)).length} só na aba Reels) e ${antes.length} antes dela`);
+  // Os posts listados vêm por HTTP, como visitante, no lwcloud e no Pi (ig-read-posts.py): a aba deslogada daqui fica só
+  // com o imginn, que pede um navegador por causa do Cloudflare. Abrir cada post na aba levava segundos e caía com ela.
+  const http = `${out}.http.json`;
+  let rc = 0;
+  try { execFileSync('python3', [new URL('./ig-read-posts.py', import.meta.url).pathname, `--out=${http}`, ...pedir], { stdio: ['ignore', 'inherit', 'inherit'] }); }
+  catch (e) { rc = e.status; }
+  let lidos = []; try { lidos = JSON.parse(fs.readFileSync(http, 'utf8')); fs.rmSync(http); } catch {}
+  const itens = lidos.map(p => naGrade.has(p.code) ? p : { ...p, so_reels: true });
+  const sem = pedir.filter(c => !itens.some(p => p.code === c));
+  fs.writeFileSync(out, JSON.stringify(itens, null, 1));
+  const own = itens.filter(p => p.user === handle);
+  console.log(`\n${handle}: ${itens.length} itens gravados em ${out}; mais antigo ${own.map(p => p.taken_at).sort()[0]?.slice(0, 10) || '-'}` +
+    (sem.length ? `; SEM DADOS: ${sem.join(' ')}` : '') + (cortes.length ? `; aviso: aba Reels lida só até ${cortes.join(' ')}` : ''));
+  process.exit(rc === 4 ? 4 : sem.length ? 2 : 0);
 }
+// --codigos: a página de cada post aberta na aba dada, que é a logada quando o ig-reels.mjs lê pela conta o reel que o
+// visitante não vê.
 const itens = [], faltaram = [], indisponiveis = [], restritos = [];
 let bloqueado = false;
 for (const [k, c] of pedir.entries()) {

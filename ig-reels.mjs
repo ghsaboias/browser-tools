@@ -8,7 +8,7 @@
 // passar do início da janela, lê a página de cada reel da janela que falta no feed.json (como visitante, e pela conta o
 // que o visitante não vê; veja abaixo) e grava os itens no mesmo formato, com `so_reels: true`. Sai com 3 quando algum
 // reel ficou sem leitura, e lista os códigos. Guarda o feed da grade em <feed>.grade.json na primeira vez.
-import { run, openTab, shortId } from './lib/client.js';
+import { run } from './lib/client.js';
 import { execFileSync } from 'node:child_process';
 import { scrollFeed } from './lib/scroll.js';
 import { paceFrom } from './lib/human.js';
@@ -66,16 +66,17 @@ for (let i = 0; i < 400; i++) {
 }
 const faltam = codes.filter(c => !tem.has(c) && pk(c) > lo && pk(c) < hi);
 console.log(`\n${handle}: ${codes.length} reels listados, ${faltam.length} na janela e fora do feed.json`);
-// Os dados de cada reel que falta vêm da página do post (ig-anon.mjs --codigos), primeiro numa aba deslogada; a conta só rola
+// Os dados de cada reel que falta vêm da página do post, primeiro como visitante, por HTTP no lwcloud (ig-read-posts.py, sem
+// aba: a aba deslogada levava segundos por reel e caía no meio, 06/12/2026); a conta só rola
 // a aba Reels e abre a página do reel que o visitante não vê, como quem olha, sem um pedido à API por reel: o
 // /api/v1/media/<id>/info/ pela conta, um por reel (138 de Ricardo Campos, 1.443 de Osmar Terra), levou à suspensão da
 // conta em 04/12/2026. O visitante não vê o reel restrito (os de maus-tratos a animais de Bruno Lima, 05/12/2026: 10 na
-// janela, nem o imginn os lista), e esse sai da página do post na aba logada, um a cada ~6 s, como quem assiste; o
-// ig-anon.mjs para no primeiro sinal de bloqueio. A aba Reels não serve no lugar: o lote que ela carrega traz código,
+// janela, nem o imginn os lista), e esse sai da página do post na aba logada (ig-anon.mjs --codigos), um a cada ~6 s, como
+// quem assiste; o ig-anon.mjs para no primeiro sinal de bloqueio. A aba Reels não serve no lugar: o lote que ela carrega traz código,
 // capa e contagens, sem data, legenda nem vídeo.
-const ler = (aba, cods, saida, extra = []) => {
+const ler = (comando, saida) => {
   let rc = 0;
-  try { execFileSync('node', [new URL('./ig-anon.mjs', import.meta.url).pathname, `-t=${aba}`, `--codigos=${cods.join(',')}`, ...extra, saida], { stdio: ['ignore', 'inherit', 'inherit'] }); }
+  try { execFileSync(comando[0], comando.slice(1), { stdio: ['ignore', 'inherit', 'inherit'] }); }
   catch (e) { rc = e.status; /* 2: algum post ficou sem dados, os que vieram estão no arquivo */ }
   let itens = []; try { itens = JSON.parse(fs.readFileSync(saida, 'utf8')); fs.rmSync(saida); } catch {}
   return { itens, rc };
@@ -83,16 +84,17 @@ const ler = (aba, cods, saida, extra = []) => {
 const novos = [];
 let sem_leitura = faltam, caiu = false;
 if (faltam.length) {
-  const { targetId } = await openTab(undefined, { name: `ig-anon-${handle}`, loggedOut: true });
-  const v = ler(shortId({ targetId }), faltam, `${feedPath}.reels-deslogado.json`);
+  const saida = `${feedPath}.reels-deslogado.json`;
+  const v = ler(['python3', new URL('./ig-read-posts.py', import.meta.url).pathname, `--out=${saida}`, ...faltam], saida);
   novos.push(...v.itens);
   sem_leitura = faltam.filter(c => !v.itens.some(p => p.code === c));
   console.log(`\n${handle}: ${v.itens.length} de ${faltam.length} reels lidos como visitante`);
-  // Se o ig-anon.mjs caiu (a aba deslogada sumiu, como no primeiro reel de Mário Motta em 05/12/2026), o que falta
-  // seriam todos os reels, e a conta não abre centenas de páginas: roda-se de novo.
+  // Se a leitura como visitante caiu (o Instagram barrou o lwcloud e o Pi, ou o ssh não chegou), o que falta seriam todos
+  // os reels, e a conta não abre centenas de páginas: roda-se de novo.
   caiu = v.rc !== 0 && v.rc !== 2;
   if (sem_leitura.length && !caiu) {
-    const c = ler(tab, sem_leitura, `${feedPath}.reels-conta.json`, ['--pausa=6000']);
+    const saida = `${feedPath}.reels-conta.json`;
+    const c = ler(['node', new URL('./ig-anon.mjs', import.meta.url).pathname, `-t=${tab}`, `--codigos=${sem_leitura.join(',')}`, '--pausa=6000', saida], saida);
     if (c.rc === 4) console.log(`\n${handle}: o Instagram barrou a conta no meio da leitura; o resto fica sem leitura`);
     novos.push(...c.itens);
     sem_leitura = sem_leitura.filter(k => !c.itens.some(p => p.code === k));
@@ -101,7 +103,7 @@ if (faltam.length) {
 }
 for (const p of novos) p.so_reels = true;
 if (sem_leitura.length)
-  console.log(`\n${handle}: ${sem_leitura.length} reels sem leitura${caiu ? ' (o ig-anon.mjs caiu; rode o ig-reels.mjs de novo)' : ''}: ${sem_leitura.join(' ')}`);
+  console.log(`\n${handle}: ${sem_leitura.length} reels sem leitura${caiu ? ' (a leitura como visitante caiu; rode o ig-reels.mjs de novo)' : ''}: ${sem_leitura.join(' ')}`);
 const naJanela = novos.filter(p => p.taken_at.slice(0, 10) >= since && p.taken_at.slice(0, 10) <= until);
 if (!fs.existsSync(feedPath + '.grade.json')) fs.copyFileSync(feedPath, feedPath + '.grade.json');
 fs.writeFileSync(feedPath, JSON.stringify([...feed, ...novos], null, 1));
