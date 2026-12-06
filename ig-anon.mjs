@@ -108,11 +108,15 @@ async function listar(url, api) {
 
 // A página do post no instagram.com deslogado: o nó com code e taken_at do próprio post, no mesmo formato do
 // ig-capture.mjs (a duração do vídeo vem de video_duration ou do manifesto DASH).
-const LER = c => `(() => { const best = v => { const c = (v?.image_versions2?.candidates || []).slice().sort((a, b) => b.width - a.width)[0]; return c?.url || null };
+// A conta 16+ (Keit Lima, 06/12/2026) mostra ao visitante, em todo post, "People under 16 can't see this content. This account
+// has set limits on who can see its profile and content." O aviso é do perfil, não do post: o primeiro basta para mandar todos
+// os que faltam à leitura pela conta (ig-reels.mjs), em vez de tentar cada um três vezes, uns 70 s por post.
+const LIMITE_CONTA_FONTE = String.raw`under 1[68] can.t see|set limits on who can see|menos de 1[68] anos n[aã]o podem ver|limites? (para|de) quem pode ver`;
+const LER = c => `(() => { const LIMITE_CONTA = new RegExp(${JSON.stringify(LIMITE_CONTA_FONTE)}, 'i'); const best = v => { const c = (v?.image_versions2?.candidates || []).slice().sort((a, b) => b.width - a.width)[0]; return c?.url || null };
  const dash = s => { const d = /mediaPresentationDuration="PT(?:([\\d.]+)H)?(?:([\\d.]+)M)?(?:([\\d.]+)S)?"/.exec(s.video_dash_manifest || ''); return d ? (+d[1] || 0) * 3600 + (+d[2] || 0) * 60 + (+d[3] || 0) || null : null };
  let achado = null; const walk = o => { if (achado || !o || typeof o !== 'object') return; if (o.code === ${JSON.stringify(c)} && o.taken_at && o.user) { achado = o; return } for (const k in o) walk(o[k]) };
  for (const s of document.querySelectorAll('script[type="application/json"]')) { if (achado) break; if (!s.textContent.includes(${JSON.stringify(c)})) continue; try { walk(JSON.parse(s.textContent)) } catch (e) {} }
- if (!achado) return JSON.stringify({ falta: true, titulo: document.title, texto: document.body.innerText.slice(0, 160), restrito: /age-restricted|restri[cç][aã]o de idade|restrito por idade/i.test(document.body.innerText), bloqueio: /\\/(challenge|accounts\\/(login|suspended))/.test(location.pathname) || /try again later|tente novamente mais tarde|restrict certain activity|restringimos determinadas atividades/i.test(document.body.innerText) });
+ if (!achado) return JSON.stringify({ falta: true, titulo: document.title, texto: document.body.innerText.slice(0, 160), restrito: /age-restricted|restri[cç][aã]o de idade|restrito por idade/i.test(document.body.innerText) || LIMITE_CONTA.test(document.body.innerText), limite_conta: LIMITE_CONTA.test(document.body.innerText), bloqueio: /\\/(challenge|accounts\\/(login|suspended))/.test(location.pathname) || /try again later|tente novamente mais tarde|restrict certain activity|restringimos determinadas atividades/i.test(document.body.innerText) });
  const o = achado; return JSON.stringify({ code: o.code, taken_at: new Date(o.taken_at * 1000).toISOString(), user: o.user?.username, coauthors: (o.coauthor_producers || []).map(u => u.username), media_type: o.media_type, product_type: o.product_type, caption: o.caption?.text || '', slides: (o.carousel_media || [o]).map(s => ({ media_type: s.media_type, image: best(s), video: (s.video_versions || [])[0]?.url || null, duration: s.video_duration || dash(s) || null })) }) })()`;
 
 async function post(c) {
@@ -123,7 +127,7 @@ async function post(c) {
       if (!r.falta) return r;
       if (/página não está disponível|page isn't available|not available/i.test(r.texto)) return { indisponivel: c };
       // O reel restrito por idade mostra ao visitante só o aviso "Age-restricted content ... Log in to continue".
-      if (r.restrito) return { restrito: c };
+      if (r.restrito) return { restrito: c, limite_conta: r.limite_conta };
       // Login, desafio, suspensão ou "tente novamente mais tarde": a conta (ou o IP) foi barrada, e insistir piora.
       if (r.bloqueio) return { bloqueio: c };
       await sleep(1000);
@@ -152,6 +156,11 @@ for (const [k, c] of pedir.entries()) {
   const r = await post(c);
   if (r?.bloqueio) { console.log(`\n${handle}: o Instagram barrou a leitura em ${c} (login, desafio ou "tente mais tarde"); parando`); faltaram.push(...pedir.slice(k)); bloqueado = true; break; }
   if (r?.indisponivel) indisponiveis.push(c);
+  else if (r?.limite_conta) {
+    restritos.push(...pedir.slice(k));
+    console.log(`\n${handle}: o perfil limita quem o vê (16+); os ${pedir.length - k} posts que faltam vão à leitura pela conta`);
+    break;
+  }
   else if (r?.restrito) restritos.push(c);
   else if (!r) faltaram.push(c);
   else itens.push(naGrade.has(c) ? r : { ...r, so_reels: true });
