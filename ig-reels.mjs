@@ -15,11 +15,11 @@ import { paceFrom } from './lib/human.js';
 import fs from 'node:fs';
 const args = process.argv.slice(2);
 const tab = args.find(a => a.startsWith('-t='))?.slice(3);
-const sem_teto = args.includes('--conta-sem-teto');
+// --conta-sem-teto, de quando a leitura pela conta tinha teto, ainda é aceito e não faz nada.
 const [arroba, since, until, feedPath] = args.filter(a => !a.startsWith('-t=') && a !== '--conta-sem-teto');
 // O Instagram devolve o username em minúsculas; o @ recebido pode vir com maiúsculas.
 const handle = arroba?.toLowerCase();
-if (!feedPath) { console.log('Uso: ig-reels.mjs -t=<tab> [--conta-sem-teto] <handle> <since> <until> <feed.json>'); process.exit(1); }
+if (!feedPath) { console.log('Uso: ig-reels.mjs -t=<tab> <handle> <since> <until> <feed.json>'); process.exit(1); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const pk = c => { let n = 0n; for (const ch of c) n = n * 64n + BigInt(A.indexOf(ch)); return n; };
@@ -70,11 +70,12 @@ console.log(`\n${handle}: ${codes.length} reels listados, ${faltam.length} na ja
 // a aba Reels e abre a página do reel que o visitante não vê, como quem olha, sem um pedido à API por reel: o
 // /api/v1/media/<id>/info/ pela conta, um por reel (138 de Ricardo Campos, 1.443 de Osmar Terra), levou à suspensão da
 // conta em 04/12/2026. O visitante não vê o reel restrito (os de maus-tratos a animais de Bruno Lima, 05/12/2026: 10 na
-// janela, nem o imginn os lista), e esse sai da página do post na aba logada, até max(5, 10%) dos que faltam; acima disso
-// nenhum vai pela conta, a não ser com --conta-sem-teto, que um operador passa sabendo quantos são.
-const ler = (aba, cods, saida) => {
+// janela, nem o imginn os lista), e esse sai da página do post na aba logada, um a cada ~6 s, como quem assiste; o
+// ig-anon.mjs para no primeiro sinal de bloqueio. A aba Reels não serve no lugar: o lote que ela carrega traz código,
+// capa e contagens, sem data, legenda nem vídeo.
+const ler = (aba, cods, saida, extra = []) => {
   let rc = 0;
-  try { execFileSync('node', [new URL('./ig-anon.mjs', import.meta.url).pathname, `-t=${aba}`, `--codigos=${cods.join(',')}`, saida], { stdio: ['ignore', 'inherit', 'inherit'] }); }
+  try { execFileSync('node', [new URL('./ig-anon.mjs', import.meta.url).pathname, `-t=${aba}`, `--codigos=${cods.join(',')}`, ...extra, saida], { stdio: ['ignore', 'inherit', 'inherit'] }); }
   catch (e) { rc = e.status; /* 2: algum post ficou sem dados, os que vieram estão no arquivo */ }
   let itens = []; try { itens = JSON.parse(fs.readFileSync(saida, 'utf8')); fs.rmSync(saida); } catch {}
   return { itens, rc };
@@ -90,11 +91,9 @@ if (faltam.length) {
   // Se o ig-anon.mjs caiu (a aba deslogada sumiu, como no primeiro reel de Mário Motta em 05/12/2026), o que falta
   // seriam todos os reels, e a conta não abre centenas de páginas: roda-se de novo.
   caiu = v.rc !== 0 && v.rc !== 2;
-  const teto = Math.max(5, Math.ceil(faltam.length / 10));
-  if (sem_leitura.length > teto && !sem_teto && !caiu)
-    console.log(`\n${handle}: ${sem_leitura.length} reels que o visitante não viu, mais que ${teto}: nenhum vai pela conta sem --conta-sem-teto`);
-  else if (sem_leitura.length && !caiu) {
-    const c = ler(tab, sem_leitura, `${feedPath}.reels-conta.json`);
+  if (sem_leitura.length && !caiu) {
+    const c = ler(tab, sem_leitura, `${feedPath}.reels-conta.json`, ['--pausa=6000']);
+    if (c.rc === 4) console.log(`\n${handle}: o Instagram barrou a conta no meio da leitura; o resto fica sem leitura`);
     novos.push(...c.itens);
     sem_leitura = sem_leitura.filter(k => !c.itens.some(p => p.code === k));
     console.log(`\n${handle}: ${c.itens.length} reels lidos na página do post pela conta (restritos ao visitante)`);

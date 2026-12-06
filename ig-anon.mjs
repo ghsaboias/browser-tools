@@ -18,7 +18,9 @@ import fs from 'node:fs';
 const args = process.argv.slice(2);
 const tab = args.find(a => a.startsWith('-t='))?.slice(3);
 const codigos = args.find(a => a.startsWith('--codigos='))?.slice(10).split(',').filter(Boolean);
-const pos = args.filter(a => !a.startsWith('-t=') && !a.startsWith('--codigos='));
+// --pausa=<ms>: o intervalo médio entre dois posts (1,5 s por padrão); o ig-reels.mjs passa um maior quando lê pela conta.
+const PAUSA = +(args.find(a => a.startsWith('--pausa='))?.slice(8) || 1500);
+const pos = args.filter(a => !a.startsWith('-t=') && !a.startsWith('--codigos=') && !a.startsWith('--pausa='));
 const [arroba, since, until, out] = codigos ? [null, null, null, pos[0]] : pos;
 if (!out) { console.log('Uso: ig-anon.mjs -t=<aba deslogada> <handle> <since> <until> <out.json> | -t=<aba deslogada> --codigos=<c>,<c> <out.json>'); process.exit(1); }
 const handle = arroba ? arroba.toLowerCase() : codigos.join(',');
@@ -110,7 +112,7 @@ const LER = c => `(() => { const best = v => { const c = (v?.image_versions2?.ca
  const dash = s => { const d = /mediaPresentationDuration="PT(?:([\\d.]+)H)?(?:([\\d.]+)M)?(?:([\\d.]+)S)?"/.exec(s.video_dash_manifest || ''); return d ? (+d[1] || 0) * 3600 + (+d[2] || 0) * 60 + (+d[3] || 0) || null : null };
  let achado = null; const walk = o => { if (achado || !o || typeof o !== 'object') return; if (o.code === ${JSON.stringify(c)} && o.taken_at && o.user) { achado = o; return } for (const k in o) walk(o[k]) };
  for (const s of document.querySelectorAll('script[type="application/json"]')) { if (achado) break; if (!s.textContent.includes(${JSON.stringify(c)})) continue; try { walk(JSON.parse(s.textContent)) } catch (e) {} }
- if (!achado) return JSON.stringify({ falta: true, titulo: document.title, texto: document.body.innerText.slice(0, 160), restrito: /age-restricted|restri[cç][aã]o de idade|restrito por idade/i.test(document.body.innerText) });
+ if (!achado) return JSON.stringify({ falta: true, titulo: document.title, texto: document.body.innerText.slice(0, 160), restrito: /age-restricted|restri[cç][aã]o de idade|restrito por idade/i.test(document.body.innerText), bloqueio: /\\/(challenge|accounts\\/(login|suspended))/.test(location.pathname) || /try again later|tente novamente mais tarde|restrict certain activity|restringimos determinadas atividades/i.test(document.body.innerText) });
  const o = achado; return JSON.stringify({ code: o.code, taken_at: new Date(o.taken_at * 1000).toISOString(), user: o.user?.username, coauthors: (o.coauthor_producers || []).map(u => u.username), media_type: o.media_type, product_type: o.product_type, caption: o.caption?.text || '', slides: (o.carousel_media || [o]).map(s => ({ media_type: s.media_type, image: best(s), video: (s.video_versions || [])[0]?.url || null, duration: s.video_duration || dash(s) || null })) }) })()`;
 
 async function post(c) {
@@ -122,6 +124,8 @@ async function post(c) {
       if (/página não está disponível|page isn't available|not available/i.test(r.texto)) return { indisponivel: c };
       // O reel restrito por idade mostra ao visitante só o aviso "Age-restricted content ... Log in to continue".
       if (r.restrito) return { restrito: c };
+      // Login, desafio, suspensão ou "tente novamente mais tarde": a conta (ou o IP) foi barrada, e insistir piora.
+      if (r.bloqueio) return { bloqueio: c };
       await sleep(1000);
     }
     process.stdout.write(`\n${handle}: ${c} sem dados na página, de novo em ${10 * (tentativa + 1)} s`);
@@ -142,19 +146,21 @@ else {
   console.log(`${handle}: ${janela.length} códigos na janela (${janela.filter(c => !naGrade.has(c)).length} só na aba Reels) e ${antes.length} antes dela`);
 }
 const itens = [], faltaram = [], indisponiveis = [], restritos = [];
+let bloqueado = false;
 for (const [k, c] of pedir.entries()) {
   const t0 = Date.now();
   const r = await post(c);
+  if (r?.bloqueio) { console.log(`\n${handle}: o Instagram barrou a leitura em ${c} (login, desafio ou "tente mais tarde"); parando`); faltaram.push(...pedir.slice(k)); bloqueado = true; break; }
   if (r?.indisponivel) indisponiveis.push(c);
   else if (r?.restrito) restritos.push(c);
   else if (!r) faltaram.push(c);
   else itens.push(naGrade.has(c) ? r : { ...r, so_reels: true });
   process.stdout.write(`\r${handle}: ${k + 1}/${pedir.length} posts lidos, ${faltaram.length} sem dados   `);
-  await paceFrom(1500, t0);
+  await paceFrom(PAUSA, t0);
 }
 fs.writeFileSync(out, JSON.stringify(itens, null, 1));
 const own = itens.filter(p => codigos || p.user === handle);
 console.log(`\n${handle}: ${itens.length} itens gravados em ${out}; mais antigo ${own.map(p => p.taken_at).sort()[0]?.slice(0, 10) || '-'}` +
   (indisponiveis.length ? `; indisponíveis: ${indisponiveis.join(' ')}` : '') + (restritos.length ? `; restritos por idade (só com conta): ${restritos.join(' ')}` : '') + (faltaram.length ? `; SEM DADOS: ${faltaram.join(' ')}` : '') +
   (cortes.length ? `; aviso: aba Reels lida só até ${cortes.join(' ')}` : ''));
-process.exit(faltaram.length || restritos.length ? 2 : 0);
+process.exit(bloqueado ? 4 : faltaram.length || restritos.length ? 2 : 0);
