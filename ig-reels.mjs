@@ -6,7 +6,7 @@
 // A aba Reels não traz data: o código do post é o id em base 64 e cresce com o tempo, então a janela sai dos
 // códigos do feed.json (o post mais novo antes de <since> e o mais velho depois de <until>). Rola a aba até
 // passar do início da janela, lê a página de cada reel da janela que falta no feed.json (como visitante, e pela conta o
-// que o visitante não vê; veja abaixo) e grava os itens no mesmo formato, com `so_reels: true`. Sai com 3 quando algum
+// que o visitante não vê ou não conseguiu ler; veja abaixo) e grava os itens no mesmo formato, com `so_reels: true`. Sai com 3 quando algum
 // reel ficou sem leitura, e lista os códigos. Guarda o feed da grade em <feed>.grade.json na primeira vez.
 import { run } from './lib/client.js';
 import { execFileSync } from 'node:child_process';
@@ -85,25 +85,26 @@ const novos = [];
 let sem_leitura = faltam, caiu = false;
 if (faltam.length) {
   const saida = `${feedPath}.reels-deslogado.json`;
-  const v = ler(['python3', new URL('./ig-read-posts.py', import.meta.url).pathname, `--out=${saida}`, ...faltam], saida);
+  const v = ler(['python3', new URL('./ig-read-posts.py', import.meta.url).pathname, `--out=${saida}`, '--sem-espera', ...faltam], saida);
   novos.push(...v.itens);
   sem_leitura = faltam.filter(c => !v.itens.some(p => p.code === c));
   console.log(`\n${handle}: ${v.itens.length} de ${faltam.length} reels lidos como visitante`);
-  // Se a leitura como visitante caiu (o Instagram barrou o lwcloud e o Pi, ou o ssh não chegou), o que falta seriam todos
-  // os reels, e a conta não abre centenas de páginas: roda-se de novo.
+  // Se a leitura como visitante caiu (o Instagram barrou o lwcloud e o Pi, ou o ssh não chegou), o que falta vai também à
+  // aba logada, sem esperar o IP voltar: a espera de 1, 2 e 4 min por deputado não compensava (decisão do Guilherme,
+  // 07/12/2026, quando o lwcloud ficou barrado e o Pi fora do ar a rodada inteira e os agentes leram 117 reels assim).
   caiu = v.rc !== 0 && v.rc !== 2;
-  if (sem_leitura.length && !caiu) {
+  if (sem_leitura.length) {
     const saida = `${feedPath}.reels-conta.json`;
     const c = ler(['node', new URL('./ig-anon.mjs', import.meta.url).pathname, `-t=${tab}`, `--codigos=${sem_leitura.join(',')}`, '--pausa=6000', saida], saida);
     if (c.rc === 4) console.log(`\n${handle}: o Instagram barrou a conta no meio da leitura; o resto fica sem leitura`);
     novos.push(...c.itens);
     sem_leitura = sem_leitura.filter(k => !c.itens.some(p => p.code === k));
-    console.log(`\n${handle}: ${c.itens.length} reels lidos na página do post pela conta (restritos ao visitante)`);
+    console.log(`\n${handle}: ${c.itens.length} reels lidos na página do post pela conta (${caiu ? 'a leitura como visitante caiu' : 'restritos ao visitante'})`);
   }
 }
 for (const p of novos) p.so_reels = true;
 if (sem_leitura.length)
-  console.log(`\n${handle}: ${sem_leitura.length} reels sem leitura${caiu ? ' (a leitura como visitante caiu; rode o ig-reels.mjs de novo)' : ''}: ${sem_leitura.join(' ')}`);
+  console.log(`\n${handle}: ${sem_leitura.length} reels sem leitura (nem como visitante nem pela conta; rode o ig-reels.mjs de novo): ${sem_leitura.join(' ')}`);
 const naJanela = novos.filter(p => p.taken_at.slice(0, 10) >= since && p.taken_at.slice(0, 10) <= until);
 if (!fs.existsSync(feedPath + '.grade.json')) fs.copyFileSync(feedPath, feedPath + '.grade.json');
 fs.writeFileSync(feedPath, JSON.stringify([...feed, ...novos], null, 1));

@@ -5,7 +5,7 @@
 # yt-dlp usa (PolarisLoggedOutDesktopWWWPostRootContentQuery) não serve: tem limite próprio, mais curto, e em 06/12/2026
 # seguia em "Rate limit exceeded" 15 min depois de uma rajada, quando a página do post respondia normalmente.
 #
-# Uso: ig-read-posts.py --out=<arquivo.json> [--pausa=<s>] [--local [--ultimo]] <code> [<code>...]
+# Uso: ig-read-posts.py --out=<arquivo.json> [--pausa=<s>] [--sem-espera] [--local [--ultimo]] <code> [<code>...]
 #
 # Grava o formato do ig-capture.mjs (code, taken_at, user, coauthors, media_type, product_type, caption, slides com
 # media_type, image, video e duration). slides[].video é o MP4 com imagem e som, não o áudio separado: os agentes
@@ -15,7 +15,8 @@
 # cada máquina de IG_READ_HOSTS ("lwcloud pi" por padrão) pelo ssh (o curl_cffi vem com ele, scripts/update-ytdlp.sh), e a
 # seguinte lê o que a anterior não leu por barreira. Os pedidos ao Instagram saem desses IPs, e não do IP do Mac, onde vive
 # a conta logada (decisão do Guilherme, 06/12/2026). O Pi só serve longe de casa: em casa ele divide o IP com o Mac. Só a
-# última máquina espera o IP voltar (1, 2 e 4 min); as outras passam a vez na primeira barreira.
+# última máquina espera o IP voltar (1, 2 e 4 min); as outras passam a vez na primeira barreira. Com --sem-espera a última
+# também passa a vez na hora: quem chama tem outra leitura para o resto (o ig-reels.mjs, a aba logada).
 #
 # Sem rajada: um pedido por vez em toda a máquina (trava em ~/.cache/ig-read-posts.pace), com --pausa segundos em média
 # entre dois (2 por padrão, de 0,75 a 1,25 vezes isso). Em 06/12/2026, 365 pedidos em 90 s, oito ao mesmo tempo, deram
@@ -29,11 +30,12 @@ args = sys.argv[1:]
 opt = lambda nome: next((a.split('=', 1)[1] for a in args if a.startswith(f'--{nome}=')), None)
 LOCAL = '--local' in args
 ULTIMO = '--ultimo' in args
+SEM_ESPERA = '--sem-espera' in args
 OUT = opt('out')
 PAUSA = float(opt('pausa') or 2)
 codes = [a for a in args if not a.startswith('--')]
 if not codes or (not LOCAL and not OUT):
-    sys.exit('Uso: ig-read-posts.py --out=<arquivo.json> [--pausa=<s>] [--local] <code> [<code>...]')
+    sys.exit('Uso: ig-read-posts.py --out=<arquivo.json> [--pausa=<s>] [--sem-espera] [--local] <code> [<code>...]')
 
 if not LOCAL:
     hosts = os.environ.get('IG_READ_HOSTS', 'lwcloud pi').split()
@@ -42,7 +44,7 @@ if not LOCAL:
     for n, host in enumerate(hosts):
         ultimo = n == len(hosts) - 1
         with open(os.path.abspath(__file__), 'rb') as fonte:
-            r = subprocess.run(['ssh', host, ' '.join(['~/.local/share/uv/tools/yt-dlp/bin/python -I - --local', *(['--ultimo'] if ultimo else []), *opcoes, *resto])],
+            r = subprocess.run(['ssh', '-o', 'ConnectTimeout=10', host, ' '.join(['~/.local/share/uv/tools/yt-dlp/bin/python -I - --local', *(['--ultimo'] if ultimo and not SEM_ESPERA else []), *opcoes, *resto])],
                                stdin=fonte, stdout=subprocess.PIPE)
         try: res = json.loads(r.stdout)
         except ValueError: res = None
