@@ -169,6 +169,9 @@ try {
   await check('wait --new ignores rows that were already there', () => {
     const s = bt('browser-snap.js', T);
     bt('browser-click.js', T, refOf(s, /button "Buscar AJAX"/));
+    // The rows change 2 s after the click. The click itself returns after its settle (350 ms) and the wait starts after a
+    // node spawn, so on the Pi an 800 ms delay left the wait ~235 ms and failed the bound below. A wait that matched the old
+    // row would return at once.
     const r = bt('browser-wait.js', T, '--new=#res td');
     expect(/ready after (\d+)ms/.test(r) && +r.match(/(\d+)ms/)[1] >= 300, r);
     expect(/novo resultado/.test(bt('browser-eval.js', T, "document.getElementById('res').innerText")), 'rows not replaced');
