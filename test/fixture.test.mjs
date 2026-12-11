@@ -4,6 +4,7 @@
 // 127.0.0.1 for the cross-origin iframe), drives it through the CLI scripts and
 // browser-run.js, and closes its tabs. Run: node test/fixture.test.mjs
 import { execFileSync, spawn } from 'child_process';
+import { readdirSync, statSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -36,6 +37,13 @@ const expect = (cond, msg) => { if (!cond) throw new Error(msg); };
 const refOf = (snap, re) => { const m = snap.split('\n').find(l => re.test(l))?.match(/\[(e\d+)\]/); if (!m) throw new Error(`no line matches ${re}:\n${snap}`); return m[1]; };
 
 try {
+  // The skill's docs call every command as ./browser-*.js, while this file runs them
+  // through node, so a missing execute bit would pass here and fail for the agent.
+  await check('every browser-*.js is executable', () => {
+    const off = readdirSync(ROOT).filter(f => /^browser-.*\.js$/.test(f) && !(statSync(join(ROOT, f)).mode & 0o100));
+    expect(off.length === 0, `not executable: ${off.join(', ')}`);
+  });
+
   await check('open --name, and the same name returns the same tab', () => {
     const a = bt('browser-open.js', `${BASE}/index.html`, `--name=${NAME}`);
     const b = bt('browser-open.js', `${BASE}/other`, `--name=${NAME}`);
