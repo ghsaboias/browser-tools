@@ -1,6 +1,6 @@
 ---
 name: browser-tools
-description: Drive the shared Chromium (Pi, lwcloud) or your live Brave/Chrome by refs, raw CDP. Use to navigate sites, fill and submit forms, click through SPAs, read a page that blocks curl/WebFetch (bot wall, login, JavaScript-rendered), capture the JSON a private API returns to a page, or run a multi-step browser flow in one call.
+description: Drive the shared Chromium (Pi, lwcloud) or your live Brave/Chrome by refs, raw CDP. Use to navigate sites, fill and submit forms, click through SPAs, read a page that blocks curl/WebFetch (bot wall, login, JavaScript-rendered), capture the JSON a private API returns to a page, or run a multi-step browser flow in one call. The tool Claude must use to test anything in a browser; when it can't do what a task needs, tell the user and suggest the browser-tools enhancement that would cover it.
 allowed-tools: Read, Bash
 ---
 
