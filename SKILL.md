@@ -105,7 +105,7 @@ Checked against rebrowser-bot-detector on the Pi: runtimeEnableLeak, sourceUrlLe
 
 ## Architecture
 
-One daemon per user (`lib/daemon.js`) holds the CDP WebSocket and the per-tab state (refs, pointer position, out-of-process iframe sessions; `lib/tab.js`); scripts talk to it over `/run/user/<uid>/browser-tools/browser.sock`. It exits after 12 h idle (`BROWSER_TOOLS_IDLE_MINUTES`, 0 = never). After editing `lib/`, run `./browser-stop.js`: the next command starts a daemon on the new code. `node test/fixture.test.mjs` drives every command against `test/fixture/` (iframes, modal, popup, SPA route, reformatting field, automation probe) and must pass before a push.
+One daemon per user (`lib/daemon.js`) holds the CDP WebSocket and the per-tab state (refs, pointer position, out-of-process iframe sessions; `lib/tab.js`); scripts talk to it over `/run/user/<uid>/browser-tools/browser.sock`. It lives until the browser closes the connection (`BROWSER_TOOLS_IDLE_MINUTES=<n>` sets an idle exit), and exits if another daemon answers on the socket or takes the socket file over. After editing `lib/`, run `./browser-stop.js`: the next command starts a daemon on the new code. `node test/fixture.test.mjs` drives every command against `test/fixture/` (iframes, modal, popup, SPA route, reformatting field, automation probe) and must pass before a push; so must `node test/daemon.test.mjs` after a change to the daemon's start or exit.
 
 `browser-start.js` launches a dedicated browser on machines without one (`--headed`, `--foreground` for systemd, `--kill`, `--check` for the watchdog). Headed Linux needs software WebGL and `--disable-blink-features=AutomationControlled` for bot challenges (Vercel checkpoint), and `--password-store=basic` to skip a 25 s keyring wait.
 
