@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The daemon's hold on its socket, in a runtime dir of its own so the daemon in use is untouched. It
-// attaches to the live browser but opens no tab. Run: node test/daemon.test.mjs
+// attaches to the live browser and opens one tab, which it closes. Run: node test/daemon.test.mjs
 import { spawn, spawnSync } from 'child_process';
 import { mkdtempSync, mkdirSync, rmSync, statSync } from 'fs';
 import net from 'net';
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const base = mkdtempSync(join(tmpdir(), 'bt-daemon-'));
+const PAGE = process.env.CLOSED_TAB_PAGE || 'https://www.gov.br/capes/pt-br/assuntos/noticias';
 const SOCK = join(base, 'browser-tools', 'browser.sock');
 const env = { ...process.env, XDG_RUNTIME_DIR: base };
 mkdirSync(dirname(SOCK));
@@ -47,7 +48,29 @@ async function check(label, fn) {
 }
 const expect = (cond, msg) => { if (!cond) throw new Error(msg); };
 
+const request = (cmd, extra = {}) => new Promise((res, rej) => {
+  const conn = net.connect(SOCK); let buf = '';
+  conn.on('error', rej);
+  conn.on('data', (d) => { buf += d; if (buf.includes('\n')) { conn.end(); res(JSON.parse(buf)); } });
+  conn.write(JSON.stringify({ id: 1, cmd, ...extra }) + '\n');
+});
+
 try {
+  await check('a command sent to a tab that just closed fails at once, not after the CDP timeout', async () => {
+    startDaemon();
+    expect(await until(answers, 15000), 'no daemon answers');
+    const { targetId } = JSON.parse((await request('open', { args: ['about:blank', '{}'] })).result);
+    // A page with a renderer of its own takes a moment to go, which is when Chrome stops answering.
+    await request('nav', { target: targetId, args: [PAGE] });
+    await request('closetab', { args: [targetId] });
+    const start = Date.now();
+    const res = await request('url', { target: targetId });
+    const took = Date.now() - start;
+    console.log(`     answered in ${took} ms: ${res.error}`);
+    expect(!res.ok, 'a closed tab answered');
+    expect(took < 5000, `took ${took} ms`);
+  });
+
   await check('three daemons started at once over a dead socket leave one, and it answers', async () => {
     leaveDeadSocket();
     for (let i = 0; i < 3; i++) startDaemon();
